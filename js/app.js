@@ -1,9 +1,10 @@
 import * as core from './core.js';
 import * as store from './store.js';
+import * as P from './programs.js';
 import { GROUPS, OTHER_GROUP, groupOf } from './library.js';
 
 /** Shown in Settings. Keep in step with VERSION in sw.js (a test checks). */
-export const APP_VERSION = 'v12';
+export const APP_VERSION = 'v13';
 
 let S = store.load();
 const ui = {
@@ -21,6 +22,8 @@ const ui = {
   justFinished: null,
   rest: null,
   tools: { plates: '', weight: '', reps: '' },
+  progWeek: null,
+  progOneRm: null,
 };
 
 const view = document.getElementById('view');
@@ -32,7 +35,7 @@ const toastEl = document.getElementById('toast');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const unit = () => S.settings.unit;
 const wt = (n) => (n == null || n === '' ? '—' : core.fmt(Number(n), 2));
-const pct = (p) => (p == null ? '' : `${Math.round(p * 100)}%`);
+const pct = (p) => (p == null ? '' : `${+(p * 100).toFixed(1)}%`);
 const exById = (id) => S.exercises.find((e) => e.id === id);
 const BASICS = ['squat', 'bench press', 'deadlift', 'overhead press'];
 const isBasic = (e) => BASICS.includes(e.name.toLowerCase());
@@ -130,20 +133,13 @@ function changeUnit(to) {
 
 // ---------- Train (today) ----------
 function viewToday() {
+  if (S.program) return viewProgramToday();
   const c = S.cycle;
   const ws = weeks();
   const week = ws[c.week - 1];
   const done = doneTemplatesThisWeek();
   let h = header('Train', `Cycle ${c.number} · ${esc(week.label)}`, `<a class="pill-link" href="#/tools">Calculators</a>`);
-
-  if (S.activeWorkout) {
-    const w = S.activeWorkout;
-    const sets = w.entries.flatMap((e) => e.sets);
-    h += `<a class="card resume" href="#/workout/active">
-      <div><div class="eyebrow">In progress</div><strong>${esc(w.name)}</strong>
-      <div class="sub">${sets.filter((s) => s.done).length}/${sets.length} sets done</div></div>
-      <span class="btn primary small">Resume</span></a>`;
-  }
+  h += activeWorkoutCard();
 
   h += backupBanner();
 
@@ -194,8 +190,143 @@ function viewToday() {
   }
   h += `</div>
     <button class="btn block ghost" data-action="start-empty">+ Start an empty workout</button>
-    <a class="btn block ghost" href="#/lifts/days">Edit training days & main lifts</a>`;
+    <a class="btn block ghost" href="#/lifts/days">Edit training days & main lifts</a>
+    <div class="group-title">Specialization programs</div>
+    ${Object.values(P.PROGRAMS).map((d) => `<a class="card row-card" href="#/programs/${d.id}"><div class="grow"><strong>${esc(d.name)}</strong>
+      <div class="muted small">Pauses 5/3/1 while it runs; you pick up where you left off.</div></div><span class="chev">›</span></a>`).join('')}`;
   return h;
+}
+
+// ---------- Specialization programs ----------
+const progDef = () => (S.program ? P.getProgram(S.program.id) : null);
+const progLift = () => (S.program ? exById(S.program.liftId) : null);
+
+/** The resume / backup cards shown at the top of Train in both modes. */
+function activeWorkoutCard() {
+  if (!S.activeWorkout) return '';
+  const w = S.activeWorkout;
+  const sets = w.entries.flatMap((e) => e.sets);
+  return `<a class="card resume" href="#/workout/active">
+    <div><div class="eyebrow">In progress</div><strong>${esc(w.name)}</strong>
+    <div class="sub">${sets.filter((s) => s.done).length}/${sets.length} sets done</div></div>
+    <span class="btn primary small">Resume</span></a>`;
+}
+
+function viewProgramToday() {
+  const run = S.program;
+  const def = progDef();
+  const lift = progLift();
+  const prog = P.programProgress(run, S.workouts);
+  const viewWeek = Math.min(Math.max(ui.progWeek ?? prog.week, 1), def.weeks.length);
+  const pc = run.pausedCycle || S.cycle;
+  let h = header(esc(def.short), `Week ${prog.week} of ${def.weeks.length} · ${prog.completed}/${prog.total} sessions · 1RM ${wt(run.oneRm)} ${unit()}`, `<a class="pill-link" href="#/tools">Calculators</a>`);
+  h += activeWorkoutCard();
+  h += backupBanner();
+  h += `<p class="muted small paused-note">5/3/1 is paused at cycle ${pc.number}, week ${pc.week}. It picks up there when this program ends.</p>`;
+
+  if (prog.complete) {
+    const result = P.testResult(run, S.workouts);
+    const sugg = P.suggestedTm(result, lift?.rounding > 0 ? lift.rounding : S.settings.rounding);
+    h += `<section class="card highlight">
+      <h2>${esc(def.short)} complete 🎉</h2>
+      <p class="muted">${result ? `Test result: <b>${wt(result)} ${unit()}</b> (started at ${wt(run.oneRm)}${result > run.oneRm ? ` · 🏆 +${wt(result - run.oneRm)}` : ''}).` : 'No completed single was logged on test day.'}</p>
+      ${lift ? `<div class="row-field"><div><strong>${esc(lift.name)} training max</strong><div class="muted small">Now ${wt(lift.tm)}${sugg ? ` · 90% of your test is ${wt(sugg)}` : ''}</div></div>
+        <input type="text" inputmode="decimal" class="narrow" data-prog-tm value="${lift.tm ?? sugg ?? ''}"></div>
+      ${sugg && lift.tm > 0 && sugg !== lift.tm ? `<button class="link" data-action="prog-use-sugg" data-v="${sugg}">Use ${wt(sugg)}</button>` : ''}` : ''}
+      <button class="btn primary block" data-action="prog-end" data-status="complete">Resume 5/3/1</button>
+    </section>`;
+  }
+
+  h += `<div class="chips" role="tablist" aria-label="Week">${def.weeks.map((wk, i) => `
+    <button class="chip ${i + 1 === viewWeek ? 'active' : ''}" data-action="prog-week" data-week="${i + 1}">W${i + 1}${i + 1 === prog.week && !prog.complete ? ' •' : ''}</button>`).join('')}</div>`;
+  h += `<p class="muted small">Week ${viewWeek} · ${esc(def.weeks[viewWeek - 1].label)}</p><div class="list">`;
+  for (const d of prog.days.filter((x) => x.week === viewWeek)) {
+    const isDone = prog.done.has(d.key);
+    const isNext = prog.next?.key === d.key;
+    h += `<article class="card session ${isDone ? 'is-done' : ''}">
+      <div class="session-main">
+        <div class="eyebrow">${isDone ? '✓ Done' : isNext ? 'Next up' : esc(lift?.name || '')}</div>
+        <h3>${esc(d.name)}</h3>
+        <div class="mono">${esc(P.daySummary(d, run.oneRm, lift, S.settings))}</div>
+        ${d.test ? `<div class="muted small">Warm-ups, then singles up to ${wt(P.programDaySets(d, lift, run.oneRm, S.settings).at(-1).weight)}</div>` : ''}
+      </div>
+      <button class="btn ${isDone ? '' : isNext ? 'primary' : ''} small" data-action="prog-start-day" data-key="${d.key}">${isDone ? 'Again' : 'Start'}</button>
+    </article>`;
+  }
+  h += `</div>
+    <button class="btn block ghost" data-action="start-empty">+ Start an empty workout</button>
+    <a class="btn block ghost" href="#/programs/${def.id}">Program overview & guidelines</a>
+    ${prog.complete ? '' : '<button class="btn block danger-ghost" data-action="prog-end" data-status="stopped">Stop program & resume 5/3/1</button>'}`;
+  return h;
+}
+
+function programTable(def, oneRm, lift, run = null) {
+  const done = run ? P.doneKeys(run, S.workouts) : new Set();
+  const days = def.weeks[0].days.map((d) => d.name);
+  return `<table class="table cycle-table program-table"><thead><tr><th>Week</th>${days.map((d) => `<th>${esc(d.slice(0, 3))}</th>`).join('')}</tr></thead><tbody>
+    ${def.weeks.map((wk, wi) => `<tr><td><b>W${wi + 1}</b><small>${esc(wk.label)}</small></td>
+      ${wk.days.map((d, di) => {
+        const key = P.dayKey(wi + 1, di + 1);
+        const g = d.work?.[0];
+        return `<td class="${done.has(key) ? 'done' : ''}">${d.test ? '1RM<small>test</small>' : `${g.n}×${g.reps}<small>${oneRm > 0 ? `${wt(P.programDaySets(d, lift, oneRm, { ...S.settings, warmups: false })[0].weight)} · ` : ''}${pct(g.pct)}</small>`}</td>`;
+      }).join('')}</tr>`).join('')}
+  </tbody></table>`;
+}
+
+function viewProgramInfo(id) {
+  const def = P.getProgram(id);
+  if (!def) return backHeader('Program not found', '#/today');
+  const running = S.program?.id === id ? S.program : null;
+  const lift = running ? progLift() : S.exercises.find((e) => e.name === def.liftName);
+  const best = lift ? bestByExercise()[lift.id] : null;
+  const oneRm = running ? running.oneRm : (ui.progOneRm ?? (unit() === 'kg' ? def.defaultOneRm.kg : def.defaultOneRm.lb));
+  let h = backHeader(esc(def.name), '#/today', running ? 'Running now' : 'Specialization program');
+  h += `<section class="card"><p>${esc(def.description)}</p>${programTable(def, oneRm, lift, running)}
+    <p class="muted small">${unit()} · weights rounded to ${wt(lift?.rounding > 0 ? lift.rounding : S.settings.rounding)} · percentages are nominal targets before rounding</p></section>`;
+  if (!running) {
+    h += `<section class="card"><h2>Start</h2>
+      <label class="field"><span>Current ${esc(def.liftName.toLowerCase())} 1RM (${unit()})</span>
+        <input type="text" inputmode="decimal" data-prog-one-rm value="${oneRm ?? ''}"></label>
+      ${best ? `<p class="muted small">Your best ${esc(def.liftName.toLowerCase())} e1RM on record is ${wt(Math.round(best))}.</p>` : ''}
+      <p class="muted small">Starting pauses 5/3/1 at cycle ${S.cycle.number}, week ${S.cycle.week}. Your training maxes, days and history stay as they are, and you resume from the same spot when the program ends or you stop it.</p>
+      <button class="btn primary block" data-action="prog-start" data-id="${def.id}" ${S.program ? 'disabled' : ''}>Start ${esc(def.short)}</button>
+      ${S.program ? '<p class="muted small">Another program is running. Stop it first.</p>' : ''}
+    </section>`;
+  }
+  h += `<section class="card"><h2>Guidelines</h2><ul class="guidelines">${def.guidelines.map((g) => `<li>${esc(g)}</li>`).join('')}</ul></section>`;
+  return h;
+}
+
+function startProgramDay(key) {
+  if (S.activeWorkout && !confirm('Discard the workout in progress and start a new one?')) return;
+  const run = S.program;
+  const def = progDef();
+  const lift = progLift();
+  const d = P.programDays(def).find((x) => x.key === key);
+  if (!d || !lift) { toast('Program lift not found'); return; }
+  const entry = { id: core.uid(), exerciseId: lift.id, name: lift.name, role: 'main', tm: null, oneRm: run.oneRm, sets: P.programDaySets(d, lift, run.oneRm, S.settings) };
+  const label = `${def.short} · W${d.week} ${d.name}`;
+  S.activeWorkout = newWorkout({
+    name: d.test ? `${def.short} · 1RM test` : `${def.short} · ${d.name}`, cycle: null, week: null, weekLabel: label,
+    program: { runId: run.runId, id: def.id, week: d.week, day: d.day, key: d.key, ...(d.test ? { test: true } : {}) },
+    notes: d.note || '', entries: [entry],
+  });
+  persist();
+  go('#/workout/active');
+}
+
+/** End the running program (complete or stopped) and restore 5/3/1 exactly where it was paused. */
+function endProgram(status) {
+  const run = S.program;
+  const lift = progLift();
+  const tmEl = document.querySelector('[data-prog-tm]');
+  if (tmEl && lift) { const v = num(tmEl.value); if (v > 0) setTm(lift, v); }
+  S.programHistory.push({ ...run, pausedCycle: undefined, status, endedAt: new Date().toISOString(), result: P.testResult(run, S.workouts) });
+  if (run.pausedCycle) S.cycle = run.pausedCycle;
+  S.program = null;
+  ui.progWeek = null;
+  persist(); go('#/today'); render();
+  toast(`5/3/1 resumed — cycle ${S.cycle.number}, week ${S.cycle.week}`);
 }
 
 function newWorkout(fields) {
@@ -247,6 +378,7 @@ const canRestyle = (entry, s) => s.kind !== 'warmup' && !s.amrap && entry.role !
 
 function setMeta(w, entry, s) {
   const parts = [];
+  if (s.note) parts.push(`<span class="hint">${esc(s.note)}</span>`);
   const firstOfWeight = entry.sets.find((x) => x.weight === s.weight) === s;
   if ((entry.role === 'main' || (entry.role === 'supplemental' && firstOfWeight)) && s.weight > 0 && usesPlates(entry.name)) parts.push(`<span>${plateText(s.weight)}</span>`);
   if (s.prev && !s.amrap && s.prev.reps > 0) {
@@ -278,6 +410,7 @@ function setMeta(w, entry, s) {
 }
 
 function entrySubtitle(entry) {
+  if (entry.role === 'main' && entry.oneRm > 0) return `Main · 1RM ${wt(entry.oneRm)}`;
   if (entry.role === 'main') return entry.tm > 0 ? `Main · TM ${wt(entry.tm)}` : 'Main lift · no training max';
   if (entry.role === 'supplemental') {
     const s = entry.sets[0];
@@ -291,7 +424,7 @@ function entrySubtitle(entry) {
 function viewWorkout(w, mode) {
   const active = mode === 'active';
   const prs = ui.justFinished === w.id ? core.findPRs(w, S.workouts, S.settings.formula) : [];
-  const sub = `${dateFmt(w.date)}${w.templateId ? ` · Cycle ${w.cycle} · ${esc(w.weekLabel || '')}` : ''}`;
+  const sub = `${dateFmt(w.date)}${w.templateId ? ` · Cycle ${w.cycle} · ${esc(w.weekLabel || '')}` : w.program ? ` · ${esc(w.weekLabel || '')}` : ''}`;
   let h = active
     ? header(esc(w.name), `${sub} · <span id="elapsed">0:00</span>`)
     : backHeader(esc(w.name), '#/history', sub);
@@ -370,6 +503,12 @@ function finishWorkout() {
   S.workouts.push(w);
   S.activeWorkout = null;
   maybeAdvanceWeek(w);
+  if (w.program && S.program?.runId === w.program.runId) {
+    const prog = P.programProgress(S.program, S.workouts);
+    if (prog.complete) toast(`${progDef().short} complete! Review your training max.`);
+    else if (prog.next.week !== w.program.week) toast(`Week complete — on to week ${prog.next.week}`);
+    ui.progWeek = null;
+  }
   persist();
   stopRest();
   ui.justFinished = w.id;
@@ -547,7 +686,7 @@ function workoutCard(w) {
   return `<a class="card workout-card" href="#/workout/${w.id}">
     <div class="wc-date"><b>${core.parseIsoDate(w.date).getDate()}</b><span>${dateFmt(w.date, { weekday: 'short' })}</span></div>
     <div class="wc-body"><strong>${esc(w.name)}</strong>
-      <div class="muted small">${w.templateId ? `C${w.cycle} · ${esc(w.weekLabel || '')} · ` : ''}${sets} sets · ${wt(Math.round(core.workoutVolume(w)))} ${unit()}</div>
+      <div class="muted small">${w.templateId ? `C${w.cycle} · ${esc(w.weekLabel || '')} · ` : w.program ? `${esc(w.weekLabel || '')} · ` : ''}${sets} sets · ${wt(Math.round(core.workoutVolume(w)))} ${unit()}</div>
       ${best ? `<div class="small mono">${best}</div>` : ''}${tags ? `<div class="small muted">${tags}</div>` : ''}</div>
     <span class="chev">›</span></a>`;
 }
@@ -889,11 +1028,14 @@ function viewSettings() {
     ${row('After other sets', numIn('restOther'), 'seconds (0 = off)')}
     ${row('Sound when done', tog('restSound'))}
   </section>
-  <section class="card"><h2>Current cycle</h2>
+  ${S.program ? `<section class="card"><h2>Current cycle</h2>
+    <p class="muted small">5/3/1 is paused at cycle ${S.program.pausedCycle?.number ?? S.cycle.number}, week ${S.program.pausedCycle?.week ?? S.cycle.week} while ${esc(progDef().name)} runs.</p>
+    <a class="link" href="#/today">Go to the program</a>
+  </section>` : `<section class="card"><h2>Current cycle</h2>
     ${row('Cycle number', `<input type="text" inputmode="numeric" class="narrow" data-cycle="number" value="${S.cycle.number}">`)}
     ${row('Week', `<select data-cycle="week">${ws.map((w, i) => `<option value="${i + 1}" ${S.cycle.week === i + 1 ? 'selected' : ''}>${i + 1} · ${esc(w.label)}</option>`).join('')}</select>`)}
     <button class="link" data-action="force-cycle-end">End cycle now & review training maxes</button>
-  </section>
+  </section>`}
   <section class="card"><h2>Data</h2>
     <p class="muted small">Everything is stored on this device only. Export a backup after each cycle — the Train screen reminds you — and keep it in Files or iCloud Drive. <b>Last backup: ${S.lastBackupAt ? dateFmt(core.isoDate(new Date(S.lastBackupAt)), { month: 'short', day: 'numeric', year: 'numeric' }) : 'never'}</b>.</p>
     <div class="btn-row"><button class="btn" data-action="export-json">Export backup</button><button class="btn" data-action="import-json">Import backup</button><button class="btn" data-action="export-csv">Export CSV</button></div>
@@ -1089,7 +1231,7 @@ function csv() {
     for (const [ei, e] of w.entries.entries()) {
       const g = gi[ei];
       for (const s of e.sets) {
-        rows.push([w.date, w.name, w.templateId ? w.cycle : '', w.templateId ? w.weekLabel : '', e.name, e.role, s.kind, s.pct ? Math.round(s.pct * 100) : '', s.weight ?? '', unit(), s.targetReps ?? '', s.reps ?? '', s.amrap ? 1 : 0, s.done ? 1 : 0, s.done && s.style !== 'drop' ? Math.round(core.e1rm(s.weight, s.reps, S.settings.formula)) || '' : '', s.style || 'straight', g ? `${g.type} ${g.letter}${g.pos + 1}` : '']);
+        rows.push([w.date, w.name, w.templateId ? w.cycle : '', w.templateId || w.program ? w.weekLabel : '', e.name, e.role, s.kind, s.pct ? +(s.pct * 100).toFixed(1) : '', s.weight ?? '', unit(), s.targetReps ?? '', s.reps ?? '', s.amrap ? 1 : 0, s.done ? 1 : 0, s.done && s.style !== 'drop' ? Math.round(core.e1rm(s.weight, s.reps, S.settings.formula)) || '' : '', s.style || 'straight', g ? `${g.type} ${g.letter}${g.pos + 1}` : '']);
       }
     }
   }
@@ -1102,7 +1244,7 @@ function parseHash() {
   return [parts[0], parts[1]];
 }
 
-const TAB_FOR = { today: 'today', workout: 'today', history: 'history', progress: 'progress', lifts: 'lifts', exercise: 'lifts', session: 'lifts', settings: 'settings', tools: 'today' };
+const TAB_FOR = { today: 'today', workout: 'today', history: 'history', progress: 'progress', lifts: 'lifts', exercise: 'lifts', session: 'lifts', settings: 'settings', tools: 'today', programs: 'today' };
 
 function render() {
   const [route, arg] = parseHash();
@@ -1125,6 +1267,7 @@ function render() {
     case 'session': html = viewSession(arg); break;
     case 'settings': html = viewSettings(); break;
     case 'tools': html = viewTools(); break;
+    case 'programs': html = viewProgramInfo(arg); break;
     default: html = viewToday();
   }
   view.innerHTML = html;
@@ -1190,6 +1333,27 @@ const actions = {
     persist(); render();
   },
   'start-session'(el) { startSession(el.dataset.id); },
+  'prog-start'(el) {
+    const def = P.getProgram(el.dataset.id);
+    const input = document.querySelector('[data-prog-one-rm]');
+    const oneRm = num(input?.value);
+    if (!(oneRm > 0)) { toast('Enter your current 1RM'); return; }
+    let lift = S.exercises.find((e) => e.name === def.liftName);
+    if (!lift) { toast(`Add a "${def.liftName}" exercise first`); return; }
+    if (!confirm(`Start ${def.name} with a ${wt(oneRm)} ${unit()} 1RM?\n\n5/3/1 pauses at cycle ${S.cycle.number}, week ${S.cycle.week} and resumes there afterwards.`)) return;
+    S.program = P.startProgram(def.id, { liftId: lift.id, oneRm, cycle: S.cycle });
+    ui.progWeek = null; ui.progOneRm = null;
+    persist(); go('#/today');
+  },
+  'prog-week'(el) { ui.progWeek = Number(el.dataset.week); render(); },
+  'prog-start-day'(el) { startProgramDay(el.dataset.key); },
+  'prog-use-sugg'(el) { const i = document.querySelector('[data-prog-tm]'); if (i) i.value = el.dataset.v; },
+  'prog-end'(el) {
+    const stopped = el.dataset.status === 'stopped';
+    if (stopped && !confirm(`Stop ${progDef().name}? Logged sessions stay in History, and 5/3/1 resumes where you paused it.`)) return;
+    if (S.activeWorkout?.program && !confirm('A program workout is in progress. It stays open as a normal workout. Continue?')) return;
+    endProgram(stopped ? 'stopped' : 'complete');
+  },
   'start-empty'() {
     if (S.activeWorkout && !confirm('Discard the workout in progress and start a new one?')) return;
     S.activeWorkout = newWorkout({});
@@ -1528,6 +1692,9 @@ document.addEventListener('change', async (ev) => {
   if (el.dataset.draft && ui.draft) {
     readDraftInput(el);
     if ('rerender' in el.dataset) render();
+  } else if ('progOneRm' in el.dataset) {
+    ui.progOneRm = num(el.value);
+    render();
   } else if (el.dataset.actionChange === 'progress-ex') {
     ui.chartInfo = '';
     go(`#/progress/${el.value}`);

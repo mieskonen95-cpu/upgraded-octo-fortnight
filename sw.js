@@ -1,8 +1,8 @@
 // Offline cache for the app shell. Bump VERSION whenever app files change.
-const VERSION = 'v12';
+const VERSION = 'v13';
 const CACHE = `wendler-log-${VERSION}`;
 const ASSETS = [
-  './', './index.html', './css/app.css', './js/app.js', './js/core.js', './js/store.js', './js/library.js',
+  './', './index.html', './css/app.css', './js/app.js', './js/core.js', './js/store.js', './js/library.js', './js/programs.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 

@@ -1,5 +1,6 @@
 import { uid, getWeeks } from './core.js';
 import { EXERCISE_LIBRARY, LIBRARY_VERSION, groupOf } from './library.js';
+import { PROGRAMS } from './programs.js';
 
 const KEY = 'fivethreeone.state.v1';
 export const SCHEMA_VERSION = 1;
@@ -73,6 +74,8 @@ export function defaultState(unit = DEFAULT_UNIT) {
     workouts: [],
     activeWorkout: null,
     tmHistory: [],
+    program: null,          // a running specialization program (5/3/1 is paused while set)
+    programHistory: [],     // finished or stopped program runs
   };
 }
 
@@ -87,8 +90,9 @@ export function normalize(raw) {
     settings: { ...defaultSettings(raw.settings?.unit === 'lb' ? 'lb' : 'kg'), ...(raw.settings || {}) },
     cycle: { ...base.cycle, ...(raw.cycle || {}) },
   };
-  for (const k of ['exercises', 'templates', 'workouts', 'tmHistory']) if (!Array.isArray(s[k])) s[k] = k === 'exercises' || k === 'templates' ? base[k] : [];
+  for (const k of ['exercises', 'templates', 'workouts', 'tmHistory', 'programHistory']) if (!Array.isArray(s[k])) s[k] = k === 'exercises' || k === 'templates' ? base[k] : [];
   if (!Array.isArray(s.cycle.done)) s.cycle.done = [];
+  if (s.program && (typeof s.program !== 'object' || !PROGRAMS[s.program.id] || !s.program.runId)) s.program = null;
   delete s.settings.tmPercent; // training maxes are entered directly
   const weeks = getWeeks(s.settings).length;
   s.cycle.week = Math.min(Math.max(1, s.cycle.week | 0), weeks);

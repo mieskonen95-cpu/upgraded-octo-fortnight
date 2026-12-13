@@ -326,3 +326,11 @@ button.set-label b { text-decoration: underline dotted var(--muted); text-underl
 .backup-card .eyebrow { color: var(--tm); }
 .backup-card p { margin: 4px 0 2px; }
 .copy-pick .block { display: block; margin-top: 2px; }
+
+/* Specialization programs */
+.program-table td small { display: block; }
+.program-table td:first-child { white-space: normal; }
+.program-table td.done { background: var(--accent-soft); }
+.paused-note { margin: 4px 2px 12px; }
+.guidelines { margin: 0; padding-left: 20px; }
+.guidelines li { margin: 6px 0; color: var(--muted); font-size: 14px; }
