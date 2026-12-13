@@ -4,7 +4,7 @@ import * as P from './programs.js';
 import { GROUPS, OTHER_GROUP, groupOf } from './library.js';
 
 /** Shown in Settings. Keep in step with VERSION in sw.js (a test checks). */
-export const APP_VERSION = 'v14';
+export const APP_VERSION = 'v15';
 
 let S = store.load();
 const ui = {
@@ -277,7 +277,12 @@ function viewProgramInfo(id) {
   h += `<section class="card"><p>${esc(def.description)}</p>${programTable(def, oneRm, lift, running)}
     <p class="muted small">${unit()} · weights rounded to ${wt(lift?.rounding > 0 ? lift.rounding : S.settings.rounding)} · percentages are nominal targets before rounding</p></section>`;
   if (running) {
-    h += `<section class="card"><h2>Training days</h2>${slotFields}${slotHelp}
+    h += `<section class="card"><h2>1RM</h2>
+      <label class="field"><span>${esc(def.liftName)} 1RM the program is based on (${unit()})</span>
+        <input type="text" inputmode="decimal" data-prog-one-rm value="${running.oneRm}"></label>
+      <p class="muted small">Changing it recalculates every session you haven't started yet. Sessions you've logged keep the weights you lifted.${best ? ` Your best ${esc(def.liftName.toLowerCase())} e1RM on record is ${wt(Math.round(best))}.` : ''}</p>
+    </section>
+    <section class="card"><h2>Training days</h2>${slotFields}${slotHelp}
       <button class="btn block danger-ghost" data-action="prog-end" data-status="stopped">End program early</button></section>`;
   } else {
     h += `<section class="card"><h2>Start</h2>
@@ -1693,7 +1698,15 @@ document.addEventListener('change', async (ev) => {
     if (S.program) { persist(); toast('Saved'); }
     render();
   } else if ('progOneRm' in el.dataset) {
-    ui.progOneRm = num(el.value);
+    const v = num(el.value);
+    if (S.program) {
+      if (!(v > 0)) { el.value = S.program.oneRm; toast('Enter a weight above 0'); return; }
+      if (v !== S.program.oneRm) {
+        (S.program.oneRmHistory ||= []).push({ date: core.isoDate(), from: S.program.oneRm, to: v });
+        S.program.oneRm = v;
+        persist(); toast(`1RM set to ${wt(v)} ${unit()}${S.activeWorkout?.program ? '. The workout in progress keeps its weights' : ''}`);
+      }
+    } else ui.progOneRm = v;
     render();
   } else if (el.dataset.actionChange === 'progress-ex') {
     ui.chartInfo = '';
