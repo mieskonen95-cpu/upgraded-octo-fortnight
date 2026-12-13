@@ -4,7 +4,7 @@ import * as P from './programs.js';
 import { GROUPS, OTHER_GROUP, groupOf } from './library.js';
 
 /** Shown in Settings. Keep in step with VERSION in sw.js (a test checks). */
-export const APP_VERSION = 'v13';
+export const APP_VERSION = 'v14';
 
 let S = store.load();
 const ui = {
@@ -22,8 +22,8 @@ const ui = {
   justFinished: null,
   rest: null,
   tools: { plates: '', weight: '', reps: '' },
-  progWeek: null,
   progOneRm: null,
+  progSlots: null,
 };
 
 const view = document.getElementById('view');
@@ -70,7 +70,10 @@ function bestByExercise() {
 }
 const num = (v) => { if (v === '' || v == null) return null; const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const dateFmt = (iso, opts = { weekday: 'short', month: 'short', day: 'numeric' }) => core.parseIsoDate(iso).toLocaleDateString(undefined, opts);
-const persist = () => { if (!store.save(S)) toast('Could not save — storage full or blocked'); };
+const persist = () => {
+  if (S.program) P.normalizeRun(S.program, S.templates); // drop sessions assigned to deleted training days
+  if (!store.save(S)) toast('Could not save — storage full or blocked');
+};
 const go = (hash) => { location.hash = hash; };
 const sortByDateDesc = (list) => [...list].sort((a, b) => (b.date + (b.startedAt || '')).localeCompare(a.date + (a.startedAt || '')));
 
@@ -133,7 +136,6 @@ function changeUnit(to) {
 
 // ---------- Train (today) ----------
 function viewToday() {
-  if (S.program) return viewProgramToday();
   const c = S.cycle;
   const ws = weeks();
   const week = ws[c.week - 1];
@@ -142,6 +144,7 @@ function viewToday() {
   h += activeWorkoutCard();
 
   h += backupBanner();
+  h += programCard();
 
   const missing = programmedLifts().filter((e) => !(e.tm > 0));
   if (missing.length) {
@@ -161,7 +164,8 @@ function viewToday() {
     h += `<section class="card highlight">
       <h2>Cycle ${c.number} complete 🎉</h2>
       <p class="muted">Review next cycle's training maxes. Suggestions add each lift's increment, or reset 10% if a PR set missed its minimum reps.</p>
-      ${[...new Set([...programmedLifts(), ...mainLifts().filter((e) => e.tm > 0)])].map((e) => {
+      ${S.program ? `<p class="muted small">${esc(progLift()?.name || '')} is on ${esc(progDef().short)}, so its training max is reviewed when the program ends.</p>` : ''}
+      ${[...new Set([...programmedLifts(), ...mainLifts().filter((e) => e.tm > 0)])].filter((e) => e.id !== S.program?.liftId).map((e) => {
         const s = core.suggestNextTm(e, S.workouts, c.number, S.settings.rounding);
         return `<div class="row-field"><div><strong>${esc(e.name)}</strong><div class="muted small">Now ${wt(e.tm)} · ${esc(s.reason)}</div></div>
           <input type="text" inputmode="decimal" class="narrow" data-nexttm="${e.id}" value="${s.tm ?? ''}"></div>`;
@@ -174,15 +178,19 @@ function viewToday() {
     <button class="chip ${i + 1 === c.week ? 'active' : ''}" data-action="set-week" data-week="${i + 1}">W${i + 1} · ${esc(wk.key === '531' ? '5/3/1' : wk.key === 'deload' ? 'Deload' : wk.key)}</button>`).join('')}</div>`;
 
   h += `<div class="list">`;
+  const run = S.program;
   for (const t of S.templates) {
     const lift = exById(t.mainLiftId);
     const isDone = done.has(t.id);
+    const pDay = P.dayForSlot(run, S.workouts, P.slotOf(run, t.id));
+    const pLine = pDay ? `${esc(progDef().short)} · ${esc(P.daySummary(pDay, run.oneRm, progLift(), S.settings))}` : '';
     const supp = t.supplemental?.type && t.supplemental.type !== 'none' ? core.SUPPLEMENTAL_TYPES[t.supplemental.type]?.label.replace(/ \(.*\)/, '') : null;
     h += `<article class="card session ${isDone ? 'is-done' : ''}">
       <div class="session-main">
         <div class="eyebrow">${isDone ? '✓ Done this week' : esc(lift?.name || 'Custom session')}</div>
         <h3>${esc(t.name)}</h3>
-        <div class="mono">${weekPreview(lift, week)}</div>
+        ${pDay ? `<div class="mono prog-line">${pLine}</div>` : ''}
+        ${pDay && lift?.id === run.liftId ? '' : `<div class="mono">${weekPreview(lift, week)}</div>`}
         <div class="muted small">${[supp, ...(t.accessories || []).map((a) => exById(a.exerciseId)?.name).filter(Boolean)].filter(Boolean).map(esc).join(' · ') || 'No extra work'}</div>
       </div>
       <button class="btn ${isDone ? '' : 'primary'} small" data-action="start-session" data-id="${t.id}">${isDone ? 'Again' : 'Start'}</button>
@@ -190,18 +198,16 @@ function viewToday() {
   }
   h += `</div>
     <button class="btn block ghost" data-action="start-empty">+ Start an empty workout</button>
-    <a class="btn block ghost" href="#/lifts/days">Edit training days & main lifts</a>
-    <div class="group-title">Specialization programs</div>
-    ${Object.values(P.PROGRAMS).map((d) => `<a class="card row-card" href="#/programs/${d.id}"><div class="grow"><strong>${esc(d.name)}</strong>
-      <div class="muted small">Pauses 5/3/1 while it runs; you pick up where you left off.</div></div><span class="chev">›</span></a>`).join('')}`;
+    <a class="btn block ghost" href="#/lifts/days">Edit training days & main lifts</a>`;
   return h;
 }
 
 // ---------- Specialization programs ----------
 const progDef = () => (S.program ? P.getProgram(S.program.id) : null);
 const progLift = () => (S.program ? exById(S.program.liftId) : null);
+const slotName = (def, k) => def.weeks[0].days[k]?.name || `Session ${k + 1}`;
 
-/** The resume / backup cards shown at the top of Train in both modes. */
+/** The resume card shown at the top of Train. */
 function activeWorkoutCard() {
   if (!S.activeWorkout) return '';
   const w = S.activeWorkout;
@@ -212,52 +218,33 @@ function activeWorkoutCard() {
     <span class="btn primary small">Resume</span></a>`;
 }
 
-function viewProgramToday() {
+/** Train: the running program's week, which training days host it, or its completion review. */
+function programCard() {
   const run = S.program;
+  if (!run) return '';
   const def = progDef();
   const lift = progLift();
   const prog = P.programProgress(run, S.workouts);
-  const viewWeek = Math.min(Math.max(ui.progWeek ?? prog.week, 1), def.weeks.length);
-  const pc = run.pausedCycle || S.cycle;
-  let h = header(esc(def.short), `Week ${prog.week} of ${def.weeks.length} · ${prog.completed}/${prog.total} sessions · 1RM ${wt(run.oneRm)} ${unit()}`, `<a class="pill-link" href="#/tools">Calculators</a>`);
-  h += activeWorkoutCard();
-  h += backupBanner();
-  h += `<p class="muted small paused-note">5/3/1 is paused at cycle ${pc.number}, week ${pc.week}. It picks up there when this program ends.</p>`;
-
   if (prog.complete) {
     const result = P.testResult(run, S.workouts);
     const sugg = P.suggestedTm(result, lift?.rounding > 0 ? lift.rounding : S.settings.rounding);
-    h += `<section class="card highlight">
+    return `<section class="card highlight">
       <h2>${esc(def.short)} complete 🎉</h2>
       <p class="muted">${result ? `Test result: <b>${wt(result)} ${unit()}</b> (started at ${wt(run.oneRm)}${result > run.oneRm ? ` · 🏆 +${wt(result - run.oneRm)}` : ''}).` : 'No completed single was logged on test day.'}</p>
       ${lift ? `<div class="row-field"><div><strong>${esc(lift.name)} training max</strong><div class="muted small">Now ${wt(lift.tm)}${sugg ? ` · 90% of your test is ${wt(sugg)}` : ''}</div></div>
         <input type="text" inputmode="decimal" class="narrow" data-prog-tm value="${lift.tm ?? sugg ?? ''}"></div>
       ${sugg && lift.tm > 0 && sugg !== lift.tm ? `<button class="link" data-action="prog-use-sugg" data-v="${sugg}">Use ${wt(sugg)}</button>` : ''}` : ''}
-      <button class="btn primary block" data-action="prog-end" data-status="complete">Resume 5/3/1</button>
+      <p class="muted small">Your ${esc(lift?.name.toLowerCase() || 'lift')} days go back to their normal 5/3/1 sets.</p>
+      <button class="btn primary block" data-action="prog-end" data-status="complete">Finish program</button>
     </section>`;
   }
-
-  h += `<div class="chips" role="tablist" aria-label="Week">${def.weeks.map((wk, i) => `
-    <button class="chip ${i + 1 === viewWeek ? 'active' : ''}" data-action="prog-week" data-week="${i + 1}">W${i + 1}${i + 1 === prog.week && !prog.complete ? ' •' : ''}</button>`).join('')}</div>`;
-  h += `<p class="muted small">Week ${viewWeek} · ${esc(def.weeks[viewWeek - 1].label)}</p><div class="list">`;
-  for (const d of prog.days.filter((x) => x.week === viewWeek)) {
-    const isDone = prog.done.has(d.key);
-    const isNext = prog.next?.key === d.key;
-    h += `<article class="card session ${isDone ? 'is-done' : ''}">
-      <div class="session-main">
-        <div class="eyebrow">${isDone ? '✓ Done' : isNext ? 'Next up' : esc(lift?.name || '')}</div>
-        <h3>${esc(d.name)}</h3>
-        <div class="mono">${esc(P.daySummary(d, run.oneRm, lift, S.settings))}</div>
-        ${d.test ? `<div class="muted small">Warm-ups, then singles up to ${wt(P.programDaySets(d, lift, run.oneRm, S.settings).at(-1).weight)}</div>` : ''}
-      </div>
-      <button class="btn ${isDone ? '' : isNext ? 'primary' : ''} small" data-action="prog-start-day" data-key="${d.key}">${isDone ? 'Again' : 'Start'}</button>
-    </article>`;
-  }
-  h += `</div>
-    <button class="btn block ghost" data-action="start-empty">+ Start an empty workout</button>
-    <a class="btn block ghost" href="#/programs/${def.id}">Program overview & guidelines</a>
-    ${prog.complete ? '' : '<button class="btn block danger-ghost" data-action="prog-end" data-status="stopped">Stop program & resume 5/3/1</button>'}`;
-  return h;
+  const rows = prog.days.filter((d) => d.week === prog.week).map((d) => {
+    const t = S.templates.find((x) => x.id === run.slots[d.day - 1]);
+    return `<li class="${prog.done.has(d.key) ? 'done' : ''}"><span>${prog.done.has(d.key) ? '✓ ' : ''}${esc(d.name.slice(0, 3))} · ${esc(P.daySummary(d, run.oneRm, lift, S.settings))}</span><span class="muted">${t ? esc(t.name) : '<b class="warn">not scheduled</b>'}</span></li>`;
+  }).join('');
+  return `<a class="card prog-card" href="#/programs/${def.id}">
+    <div class="eyebrow">${esc(def.short)} · Week ${prog.week} of ${def.weeks.length} · ${prog.completed}/${prog.total}</div>
+    <ul class="prog-slots">${rows}</ul></a>`;
 }
 
 function programTable(def, oneRm, lift, run = null) {
@@ -273,60 +260,49 @@ function programTable(def, oneRm, lift, run = null) {
   </tbody></table>`;
 }
 
+/** Overview, start form and (while running) the training-day assignment and end button. */
 function viewProgramInfo(id) {
   const def = P.getProgram(id);
-  if (!def) return backHeader('Program not found', '#/today');
+  if (!def) return backHeader('Program not found', '#/lifts/days');
   const running = S.program?.id === id ? S.program : null;
   const lift = running ? progLift() : S.exercises.find((e) => e.name === def.liftName);
   const best = lift ? bestByExercise()[lift.id] : null;
   const oneRm = running ? running.oneRm : (ui.progOneRm ?? (unit() === 'kg' ? def.defaultOneRm.kg : def.defaultOneRm.lb));
-  let h = backHeader(esc(def.name), '#/today', running ? 'Running now' : 'Specialization program');
+  if (!running && !ui.progSlots) ui.progSlots = P.defaultSlots(def, S.templates, lift?.id);
+  const slots = running ? running.slots : ui.progSlots;
+  const slotFields = slots.map((tid, k) => `<label class="field"><span>${esc(slotName(def, k))} session</span>
+      <select data-prog-slot="${k}"><option value="">— Not scheduled —</option>${S.templates.map((t) => `<option value="${t.id}" ${t.id === tid ? 'selected' : ''}>${esc(t.name)}${t.mainLiftId === lift?.id ? ` (replaces ${esc(lift.name)})` : ''}</option>`).join('')}</select></label>`).join('');
+  const slotHelp = `<p class="muted small">The program's ${esc(def.liftName.toLowerCase())} sets go first on each chosen day. On a day whose main lift is ${esc(def.liftName)}, they replace its 5/3/1 and supplemental ${esc(def.liftName.toLowerCase())} sets. Everything else on the day stays, and 5/3/1 keeps running. Pick days that aren't back to back.</p>`;
+  let h = backHeader(esc(def.name), running ? '#/today' : '#/lifts/days', running ? 'Running now' : 'Specialization program');
   h += `<section class="card"><p>${esc(def.description)}</p>${programTable(def, oneRm, lift, running)}
     <p class="muted small">${unit()} · weights rounded to ${wt(lift?.rounding > 0 ? lift.rounding : S.settings.rounding)} · percentages are nominal targets before rounding</p></section>`;
-  if (!running) {
+  if (running) {
+    h += `<section class="card"><h2>Training days</h2>${slotFields}${slotHelp}
+      <button class="btn block danger-ghost" data-action="prog-end" data-status="stopped">End program early</button></section>`;
+  } else {
     h += `<section class="card"><h2>Start</h2>
       <label class="field"><span>Current ${esc(def.liftName.toLowerCase())} 1RM (${unit()})</span>
         <input type="text" inputmode="decimal" data-prog-one-rm value="${oneRm ?? ''}"></label>
       ${best ? `<p class="muted small">Your best ${esc(def.liftName.toLowerCase())} e1RM on record is ${wt(Math.round(best))}.</p>` : ''}
-      <p class="muted small">Starting pauses 5/3/1 at cycle ${S.cycle.number}, week ${S.cycle.week}. Your training maxes, days and history stay as they are, and you resume from the same spot when the program ends or you stop it.</p>
+      <h3>Add it to these training days</h3>${slotFields}${slotHelp}
       <button class="btn primary block" data-action="prog-start" data-id="${def.id}" ${S.program ? 'disabled' : ''}>Start ${esc(def.short)}</button>
-      ${S.program ? '<p class="muted small">Another program is running. Stop it first.</p>' : ''}
+      ${S.program ? '<p class="muted small">Another program is running. End it first.</p>' : ''}
     </section>`;
   }
   h += `<section class="card"><h2>Guidelines</h2><ul class="guidelines">${def.guidelines.map((g) => `<li>${esc(g)}</li>`).join('')}</ul></section>`;
   return h;
 }
 
-function startProgramDay(key) {
-  if (S.activeWorkout && !confirm('Discard the workout in progress and start a new one?')) return;
-  const run = S.program;
-  const def = progDef();
-  const lift = progLift();
-  const d = P.programDays(def).find((x) => x.key === key);
-  if (!d || !lift) { toast('Program lift not found'); return; }
-  const entry = { id: core.uid(), exerciseId: lift.id, name: lift.name, role: 'main', tm: null, oneRm: run.oneRm, sets: P.programDaySets(d, lift, run.oneRm, S.settings) };
-  const label = `${def.short} · W${d.week} ${d.name}`;
-  S.activeWorkout = newWorkout({
-    name: d.test ? `${def.short} · 1RM test` : `${def.short} · ${d.name}`, cycle: null, week: null, weekLabel: label,
-    program: { runId: run.runId, id: def.id, week: d.week, day: d.day, key: d.key, ...(d.test ? { test: true } : {}) },
-    notes: d.note || '', entries: [entry],
-  });
-  persist();
-  go('#/workout/active');
-}
-
-/** End the running program (complete or stopped) and restore 5/3/1 exactly where it was paused. */
+/** End the running program. On completion the reviewed training max is saved. */
 function endProgram(status) {
   const run = S.program;
   const lift = progLift();
   const tmEl = document.querySelector('[data-prog-tm]');
   if (tmEl && lift) { const v = num(tmEl.value); if (v > 0) setTm(lift, v); }
-  S.programHistory.push({ ...run, pausedCycle: undefined, status, endedAt: new Date().toISOString(), result: P.testResult(run, S.workouts) });
-  if (run.pausedCycle) S.cycle = run.pausedCycle;
+  S.programHistory.push({ ...run, status, endedAt: new Date().toISOString(), result: P.testResult(run, S.workouts) });
   S.program = null;
-  ui.progWeek = null;
   persist(); go('#/today'); render();
-  toast(`5/3/1 resumed — cycle ${S.cycle.number}, week ${S.cycle.week}`);
+  toast(status === 'complete' ? 'Program finished' : 'Program ended');
 }
 
 function newWorkout(fields) {
@@ -342,7 +318,15 @@ function startSession(templateId) {
   if (!t) return;
   const { week, entries } = core.buildSession({ template: t, exercises: S.exercises, settings: S.settings, weekIndex: S.cycle.week - 1, history: S.workouts });
   entries.forEach((e) => { e.tm = exById(e.exerciseId)?.tm ?? null; });
-  S.activeWorkout = newWorkout({ templateId: t.id, name: t.name, weekLabel: week.label, entries });
+  const run = S.program;
+  const day = P.dayForSlot(run, S.workouts, P.slotOf(run, t.id));
+  const lift = progLift();
+  let program = null;
+  if (day && lift) {
+    P.applyProgramDay(entries, { run, day, lift, settings: S.settings });
+    program = { runId: run.runId, id: run.id, week: day.week, day: day.day, key: day.key, ...(day.test ? { test: true } : {}) };
+  }
+  S.activeWorkout = newWorkout({ templateId: t.id, name: t.name, weekLabel: week.label, entries, ...(program ? { program, notes: day.note || '' } : {}) });
   persist();
   go('#/workout/active');
 }
@@ -410,7 +394,7 @@ function setMeta(w, entry, s) {
 }
 
 function entrySubtitle(entry) {
-  if (entry.role === 'main' && entry.oneRm > 0) return `Main · 1RM ${wt(entry.oneRm)}`;
+  if (entry.role === 'main' && entry.oneRm > 0) return `${esc(entry.label || 'Main')} · 1RM ${wt(entry.oneRm)}`;
   if (entry.role === 'main') return entry.tm > 0 ? `Main · TM ${wt(entry.tm)}` : 'Main lift · no training max';
   if (entry.role === 'supplemental') {
     const s = entry.sets[0];
@@ -506,8 +490,7 @@ function finishWorkout() {
   if (w.program && S.program?.runId === w.program.runId) {
     const prog = P.programProgress(S.program, S.workouts);
     if (prog.complete) toast(`${progDef().short} complete! Review your training max.`);
-    else if (prog.next.week !== w.program.week) toast(`Week complete — on to week ${prog.next.week}`);
-    ui.progWeek = null;
+    else if (prog.next.week !== w.program.week) toast(`${progDef().short} week ${w.program.week} done — on to week ${prog.next.week}`);
   }
   persist();
   stopRest();
@@ -855,10 +838,21 @@ function viewProgram() {
       <div><span><b>Training days per week</b></span><small>Days run in this order. The week advances once every day is done.</small></div>
       <div class="stepper"><button class="icon-btn" data-action="days" data-delta="-1" aria-label="Remove a day" ${n <= 1 ? 'disabled' : ''}>−</button><b>${n}</b><button class="icon-btn" data-action="days" data-delta="1" aria-label="Add a day" ${n >= 7 ? 'disabled' : ''}>+</button></div>
     </div></section>`;
+    if (S.program) {
+      const def = progDef();
+      const prog = P.programProgress(S.program, S.workouts);
+      h += `<a class="card row-card" href="#/programs/${def.id}"><div class="grow"><div class="eyebrow">Specialization running</div><strong>${esc(def.name)}</strong>
+        <div class="muted small">${prog.complete ? 'Complete. Review it on Train' : `Week ${prog.week} of ${def.weeks.length} · ${prog.completed}/${prog.total} sessions`} · tap to change days or end</div></div><span class="chev">›</span></a>`;
+    } else {
+      h += `<section class="card"><h2>Specialization</h2>
+        <p class="muted small">Add a focused block, such as a 4-week Russian Bench, to the training days you choose. 5/3/1 keeps running on everything else.</p>
+        ${Object.values(P.PROGRAMS).map((d) => `<a class="btn primary block" href="#/programs/${d.id}">Start specialization: ${esc(d.short)}</a>`).join('')}
+      </section>`;
+    }
     S.templates.forEach((t, i) => {
       const lift = exById(t.mainLiftId);
       h += `<div class="card row-card">
-        <a href="#/session/${t.id}" class="grow"><div class="eyebrow">Day ${i + 1}</div><strong>${esc(t.name)}</strong><div class="muted small">Main: ${esc(lift?.name || 'none')}${lift ? ` (TM ${wt(lift.tm)} ${unit()})` : ''} · ${esc(core.SUPPLEMENTAL_TYPES[t.supplemental?.type || 'none']?.label.replace(/ \(.*\)/, '') || '')} · ${(t.accessories || []).length} accessories${(t.accessories || []).some((a) => a.linkNext) ? ' · supersets' : ''}</div></a>
+        <a href="#/session/${t.id}" class="grow"><div class="eyebrow">Day ${i + 1}</div><strong>${esc(t.name)}</strong><div class="muted small">Main: ${esc(lift?.name || 'none')}${lift ? ` (TM ${wt(lift.tm)} ${unit()})` : ''} · ${esc(core.SUPPLEMENTAL_TYPES[t.supplemental?.type || 'none']?.label.replace(/ \(.*\)/, '') || '')} · ${(t.accessories || []).length} accessories${(t.accessories || []).some((a) => a.linkNext) ? ' · supersets' : ''}${P.slotOf(S.program, t.id) >= 0 ? `<div class="prog-line small">+ ${esc(progDef().short)} (${esc(slotName(progDef(), P.slotOf(S.program, t.id)).slice(0, 3))})</div>` : ''}</div></a>
         <button class="icon-btn" data-action="move-session" data-i="${i}" data-delta="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
         <button class="icon-btn" data-action="move-session" data-i="${i}" data-delta="1" ${i === S.templates.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
       </div>`;
@@ -1028,14 +1022,11 @@ function viewSettings() {
     ${row('After other sets', numIn('restOther'), 'seconds (0 = off)')}
     ${row('Sound when done', tog('restSound'))}
   </section>
-  ${S.program ? `<section class="card"><h2>Current cycle</h2>
-    <p class="muted small">5/3/1 is paused at cycle ${S.program.pausedCycle?.number ?? S.cycle.number}, week ${S.program.pausedCycle?.week ?? S.cycle.week} while ${esc(progDef().name)} runs.</p>
-    <a class="link" href="#/today">Go to the program</a>
-  </section>` : `<section class="card"><h2>Current cycle</h2>
+  <section class="card"><h2>Current cycle</h2>
     ${row('Cycle number', `<input type="text" inputmode="numeric" class="narrow" data-cycle="number" value="${S.cycle.number}">`)}
     ${row('Week', `<select data-cycle="week">${ws.map((w, i) => `<option value="${i + 1}" ${S.cycle.week === i + 1 ? 'selected' : ''}>${i + 1} · ${esc(w.label)}</option>`).join('')}</select>`)}
     <button class="link" data-action="force-cycle-end">End cycle now & review training maxes</button>
-  </section>`}
+  </section>
   <section class="card"><h2>Data</h2>
     <p class="muted small">Everything is stored on this device only. Export a backup after each cycle — the Train screen reminds you — and keep it in Files or iCloud Drive. <b>Last backup: ${S.lastBackupAt ? dateFmt(core.isoDate(new Date(S.lastBackupAt)), { month: 'short', day: 'numeric', year: 'numeric' }) : 'never'}</b>.</p>
     <div class="btn-row"><button class="btn" data-action="export-json">Export backup</button><button class="btn" data-action="import-json">Import backup</button><button class="btn" data-action="export-csv">Export CSV</button></div>
@@ -1277,6 +1268,7 @@ function render() {
   if (location.hash !== ui.lastHash) {
     if (!['exercise', 'session'].includes(route)) { ui.draftKey = null; ui.draft = null; }
     if (route !== 'workout') ui.justFinished = null;
+    if (route !== 'programs') { ui.progSlots = null; ui.progOneRm = null; }
     if (route !== 'progress') ui.chartInfo = '';
     ui.lastHash = location.hash;
     window.scrollTo(0, 0);
@@ -1335,23 +1327,22 @@ const actions = {
   'start-session'(el) { startSession(el.dataset.id); },
   'prog-start'(el) {
     const def = P.getProgram(el.dataset.id);
-    const input = document.querySelector('[data-prog-one-rm]');
-    const oneRm = num(input?.value);
+    const oneRm = num(document.querySelector('[data-prog-one-rm]')?.value);
     if (!(oneRm > 0)) { toast('Enter your current 1RM'); return; }
-    let lift = S.exercises.find((e) => e.name === def.liftName);
+    const lift = S.exercises.find((e) => e.name === def.liftName);
     if (!lift) { toast(`Add a "${def.liftName}" exercise first`); return; }
-    if (!confirm(`Start ${def.name} with a ${wt(oneRm)} ${unit()} 1RM?\n\n5/3/1 pauses at cycle ${S.cycle.number}, week ${S.cycle.week} and resumes there afterwards.`)) return;
-    S.program = P.startProgram(def.id, { liftId: lift.id, oneRm, cycle: S.cycle });
-    ui.progWeek = null; ui.progOneRm = null;
-    persist(); go('#/today');
+    const slots = ui.progSlots || [];
+    const chosen = slots.filter(Boolean);
+    if (chosen.length < P.slotCount(def)) { toast(`Pick a training day for each of the ${P.slotCount(def)} sessions`); return; }
+    if (new Set(chosen).size !== chosen.length) { toast('Use a different training day for each session'); return; }
+    S.program = P.startProgram(def.id, { liftId: lift.id, oneRm, slots });
+    ui.progOneRm = null; ui.progSlots = null;
+    persist(); go('#/today'); toast(`${def.short} started`);
   },
-  'prog-week'(el) { ui.progWeek = Number(el.dataset.week); render(); },
-  'prog-start-day'(el) { startProgramDay(el.dataset.key); },
   'prog-use-sugg'(el) { const i = document.querySelector('[data-prog-tm]'); if (i) i.value = el.dataset.v; },
   'prog-end'(el) {
     const stopped = el.dataset.status === 'stopped';
-    if (stopped && !confirm(`Stop ${progDef().name}? Logged sessions stay in History, and 5/3/1 resumes where you paused it.`)) return;
-    if (S.activeWorkout?.program && !confirm('A program workout is in progress. It stays open as a normal workout. Continue?')) return;
+    if (stopped && !confirm(`End ${progDef().name} early? Logged sessions stay in History and your training days go back to normal 5/3/1.`)) return;
     endProgram(stopped ? 'stopped' : 'complete');
   },
   'start-empty'() {
@@ -1692,6 +1683,15 @@ document.addEventListener('change', async (ev) => {
   if (el.dataset.draft && ui.draft) {
     readDraftInput(el);
     if ('rerender' in el.dataset) render();
+  } else if (el.dataset.progSlot != null) {
+    const k = Number(el.dataset.progSlot);
+    const v = el.value || null;
+    const slots = S.program ? S.program.slots : ui.progSlots;
+    const other = slots.indexOf(v);
+    if (v && other >= 0 && other !== k) slots[other] = null;
+    slots[k] = v;
+    if (S.program) { persist(); toast('Saved'); }
+    render();
   } else if ('progOneRm' in el.dataset) {
     ui.progOneRm = num(el.value);
     render();

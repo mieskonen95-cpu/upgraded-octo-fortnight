@@ -1,4 +1,5 @@
-// Fixed-length specialization programs that pause 5/3/1 while they run.
+// Fixed-length specialization programs that run alongside 5/3/1: each of a program's weekly
+// sessions is assigned to one of the user's training days, and its sets are added to that day.
 // Pure logic: no DOM, no storage — unit tested in tests/programs.test.js.
 import { makeSet, liftWeight, roundTo, uid, WARMUP_SETS } from './core.js';
 
@@ -73,10 +74,62 @@ export function getProgram(id) {
   return PROGRAMS[id] || null;
 }
 
-/** A new program run. `pausedCycle` is a copy of the 5/3/1 cycle so it can be restored exactly. */
-export function startProgram(id, { liftId, oneRm, cycle, startedAt = new Date().toISOString() }) {
-  if (!PROGRAMS[id]) throw new Error(`Unknown program ${id}`);
-  return { runId: uid(), id, liftId, oneRm, startedAt, pausedCycle: cycle ? JSON.parse(JSON.stringify(cycle)) : null };
+/** Sessions per program week (the slots a user assigns to training days). */
+export const slotCount = (def) => def.weeks[0].days.length;
+
+/**
+ * A new program run. `slots[k]` is the training-day (template) id that hosts the program's
+ * k-th weekly session, or null.
+ */
+export function startProgram(id, { liftId, oneRm, slots = [], startedAt = new Date().toISOString() }) {
+  const def = PROGRAMS[id];
+  if (!def) throw new Error(`Unknown program ${id}`);
+  return { runId: uid(), id, liftId, oneRm, startedAt, slots: Array.from({ length: slotCount(def) }, (_, k) => slots[k] ?? null) };
+}
+
+/** Default slots: the first session on the first training day whose main lift is the program lift. */
+export function defaultSlots(def, templates, liftId) {
+  const slots = Array(slotCount(def)).fill(null);
+  const host = (templates || []).find((t) => t.mainLiftId === liftId);
+  if (host) slots[0] = host.id;
+  return slots;
+}
+
+/**
+ * Fix up a stored run: older runs paused 5/3/1 and had no slots. Drops slots that point at
+ * deleted training days. Mutates and returns the run.
+ */
+export function normalizeRun(run, templates) {
+  const def = PROGRAMS[run.id];
+  const ids = new Set((templates || []).map((t) => t.id));
+  if (!Array.isArray(run.slots)) run.slots = defaultSlots(def, templates, run.liftId);
+  run.slots = Array.from({ length: slotCount(def) }, (_, k) => (ids.has(run.slots[k]) ? run.slots[k] : null));
+  delete run.pausedCycle;
+  return run;
+}
+
+/** Which weekly session (0-based) a training day hosts, or -1. */
+export const slotOf = (run, templateId) => (run && templateId ? run.slots.indexOf(templateId) : -1);
+
+/** The program day a slot runs now: that session of the current program week (null once complete). */
+export function dayForSlot(run, workouts, slot) {
+  if (slot < 0) return null;
+  const prog = programProgress(run, workouts);
+  if (prog.complete) return null;
+  return prog.days.find((d) => d.week === prog.week && d.day === slot + 1) || null;
+}
+
+/**
+ * Put a program day into a training day's session entries. Entries for the program lift
+ * (its 5/3/1 main and supplemental sets) are replaced; the program sets go first.
+ * Mutates and returns `entries`.
+ */
+export function applyProgramDay(entries, { run, day, lift, settings }) {
+  const def = PROGRAMS[run.id];
+  const kept = entries.filter((e) => !(e.exerciseId === lift.id && (e.role === 'main' || e.role === 'supplemental')));
+  const entry = { id: uid(), exerciseId: lift.id, name: lift.name, role: 'main', tm: null, oneRm: run.oneRm, label: `${def.short} W${day.week} · ${day.name}`, sets: programDaySets(day, lift, run.oneRm, settings) };
+  entries.splice(0, entries.length, entry, ...kept);
+  return entries;
 }
 
 /** Keys of the days completed in a run, from finished workouts. */

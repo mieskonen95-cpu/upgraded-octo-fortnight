@@ -1,6 +1,6 @@
 import { uid, getWeeks } from './core.js';
 import { EXERCISE_LIBRARY, LIBRARY_VERSION, groupOf } from './library.js';
-import { PROGRAMS } from './programs.js';
+import { PROGRAMS, normalizeRun } from './programs.js';
 
 const KEY = 'fivethreeone.state.v1';
 export const SCHEMA_VERSION = 1;
@@ -74,7 +74,7 @@ export function defaultState(unit = DEFAULT_UNIT) {
     workouts: [],
     activeWorkout: null,
     tmHistory: [],
-    program: null,          // a running specialization program (5/3/1 is paused while set)
+    program: null,          // a running specialization program (runs alongside 5/3/1)
     programHistory: [],     // finished or stopped program runs
   };
 }
@@ -93,6 +93,7 @@ export function normalize(raw) {
   for (const k of ['exercises', 'templates', 'workouts', 'tmHistory', 'programHistory']) if (!Array.isArray(s[k])) s[k] = k === 'exercises' || k === 'templates' ? base[k] : [];
   if (!Array.isArray(s.cycle.done)) s.cycle.done = [];
   if (s.program && (typeof s.program !== 'object' || !PROGRAMS[s.program.id] || !s.program.runId)) s.program = null;
+  if (s.program) normalizeRun(s.program, s.templates);
   delete s.settings.tmPercent; // training maxes are entered directly
   const weeks = getWeeks(s.settings).length;
   s.cycle.week = Math.min(Math.max(1, s.cycle.week | 0), weeks);
