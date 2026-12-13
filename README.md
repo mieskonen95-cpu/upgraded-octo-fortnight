@@ -16,7 +16,7 @@ An offline-first web app (PWA) for Jim Wendler's 5/3/1. Add it to your iPhone ho
 - **Adding exercises**: repeat last time's sets (every set shows the reps needed to beat it), quick schemes (5×5, 3×10, …) or custom sets × reps, optional drop sets, or 5/3/1 sets.
 - **Supersets, giant sets and drop sets**: link exercises (A1/A2/A3) in a workout or a training day; the rest timer waits for the end of the round. Reordering treats a superset as one block: moving past it jumps the whole superset, so the links stay intact; move up/down/to top/to bottom from an exercise's More menu, which stays open for repeated moves. Drop sets are tracked separately and excluded from e1RM/PRs.
 - **Estimated 1RM**: Epley, Brzycki, or their average. PR sets show "N reps beats your e1RM PR" live, and you get a PR summary when you finish.
-- **Specialization programs**: a 4-week Russian Bench block (3 sessions a week from your current 1RM, ending in a guided 1RM test). Starting it pauses 5/3/1 at its current cycle and week; when the program ends (or you stop it) you review your bench TM and 5/3/1 resumes from the same spot. Programs are data in `js/programs.js`.
+- **Specialization programs**: a 4-week Russian Bench block (3 sessions a week from your current 1RM, ending in a guided 1RM test). Start it from Program → Training days and choose which training day hosts each weekly session. The program's sets go first on those days and replace the bench's 5/3/1 work on a bench day; 5/3/1 keeps running for everything else. When it ends you review your bench TM. Programs are data in `js/programs.js`.
 - **Automatic cycle tracking**: finishing every session advances the week; at cycle end it suggests new TMs (+increment, or −10% if a PR set missed its minimum reps) for you to review.
 - **History and calendar**: month calendar with workout days (deload days in blue), a list view, editable past workouts, and logging workouts for any past date.
 - **Progress**: e1RM chart with the training max overlaid, best/latest e1RM, rep records, total sets and volume (weight × reps) per workout or per week — for all exercises or just the selected one — and recent sessions.
@@ -48,7 +48,7 @@ python3 -m http.server 8080   # then open http://localhost:8080
 | File | Purpose |
 | --- | --- |
 | `js/core.js` | Pure logic: weeks, percentages, supplemental, e1RM, PRs, plates, TM progression |
-| `js/programs.js` | Specialization programs (data + pure logic) that pause 5/3/1 while they run |
+| `js/programs.js` | Specialization programs (data + pure logic) added to chosen training days |
 | `js/library.js` | Built-in exercise library. Bump `LIBRARY_VERSION` when adding names |
 | `js/store.js` | Default data, persistence, schema normalization |
 | `js/app.js` | UI: views, routing, events, rest timer |
